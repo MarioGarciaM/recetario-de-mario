@@ -278,14 +278,55 @@ function patronIng(t) {
   const pals = norm(t).replace(/[^a-z0-9ñ ]/g, " ").split(/\s+/).filter(w => w && !VACIAS.has(w));
   return pals.map(w => new RegExp(`(^|[^a-z0-9ñ])${raiz(w)}(s|es|e)?(?![a-z0-9ñ])`));
 }
+// Familias: si escribes el nombre general, también cuentan los concretos (setas → níscalos, champiñones…).
+// Va en un solo sentido: «níscalos» no encuentra champiñones. Los grupos sin concretos son sinónimos.
+const FAMILIAS = [
+  [["setas", "hongos"], ["níscalos", "champiñones", "shiitake", "boletus", "rebozuelos", "portobello", "trompetas",
+    "senderuelas", "gírgolas", "colmenillas", "enoki", "shimeji", "porcini", "setas de cardo"]],
+  [["marisco", "mariscos"], ["gambas", "langostinos", "mejillones", "almejas", "berberechos", "navajas", "pulpo", "calamares",
+    "sepia", "chipirones", "cigalas", "bogavante", "langosta", "cangrejo", "vieiras", "ostras", "carabineros", "zamburiñas"]],
+  [["pescado"], ["merluza", "salmón", "mero", "bacalao", "atún", "bonito", "dorada", "lubina", "rape", "sardinas", "boquerones",
+    "caballa", "rodaballo", "lenguado", "trucha", "pez espada", "corvina", "pescadilla"]],
+  [["carne"], ["cerdo", "ternera", "vaca", "buey", "cordero", "pollo", "pavo", "conejo", "secreto", "presa", "pluma", "solomillo",
+    "panceta", "chuleta", "pechuga", "contramuslos", "muslos", "costillas", "magro", "carrillada", "rabo", "pato"]],
+  [["cerdo"], ["secreto", "presa", "pluma", "panceta", "magro", "carrillada", "costillas de cerdo", "ibérico", "chorizo",
+    "jamón", "bacon", "beicon", "lacón", "morcilla", "sobrasada"]],
+  [["pollo"], ["pechuga", "contramuslos", "muslos", "alitas"]],
+  [["queso"], ["mozzarella", "feta", "parmesano", "ricotta", "manchego", "cottage", "rulo de cabra", "burrata", "gorgonzola",
+    "pecorino", "mascarpone", "provolone", "emmental", "gouda", "cheddar", "brie", "camembert", "torta del casar", "idiazábal"]],
+  [["legumbres"], ["garbanzos", "alubias", "judiones", "lentejas", "guisantes", "habas", "frijoles", "azukis"]],
+  [["alubias", "judías", "frijoles", "habichuelas"], []],
+  [["frutos secos"], ["almendras", "nueces", "avellanas", "pistachos", "anacardos", "piñones", "cacahuetes", "macadamias"]],
+  [["nuez", "nueces"], []],
+  [["pasta"], ["espaguetis", "macarrones", "tortellini", "tallarines", "fideos", "lasaña", "penne", "rigatoni", "linguine",
+    "raviolis", "fusilli", "tagliatelle", "pappardelle", "orzo", "ñoquis"]],
+  [["fideos"], ["soba", "udon", "ramen"]],
+  [["aceite de oliva", "aove"], []],
+  [["patata", "papa"], []],
+  [["guindilla", "cayena", "chile"], []],
+  [["nata", "crema de leche"], []],
+  [["cebolla"], ["cebolleta", "chalota"]],
+  [["cítricos"], ["limón", "lima", "naranja", "mandarina", "pomelo"]],
+  [["hierbas", "hierbas frescas"], ["albahaca", "perejil", "cilantro", "eneldo", "menta", "cebollino", "tomillo", "romero",
+    "orégano", "hierbabuena", "estragón"]],
+];
+const claveIng = t => norm(t).replace(/[^a-z0-9ñ ]/g, " ").split(/\s+/).filter(w => w && !VACIAS.has(w)).map(raiz).join(" ");
+function alternativas(t) {
+  const k = claveIng(t), out = [];
+  FAMILIAS.forEach(([nombres, incluye]) => { if (nombres.some(n => claveIng(n) === k)) out.push(...nombres, ...incluye); });
+  return [...new Set(out)].filter(a => claveIng(a) !== k);
+}
 function encaje(r, ings) {
   const items = (r.ingredientes || []).flatMap(s => s.items || []).map(norm);
-  const si = [], no = [];
+  const sinCaldo = items.filter(it => !/(^|[^a-z])caldo([^a-z]|$)/.test(it)); // «caldo de pollo» no hace que el plato lleve pollo
+  const lleva = (t, lista) => { const pats = patronIng(t); return pats.length && lista.some(it => pats.every(p => p.test(it))); };
+  const si = [], no = [], via = [];
   ings.forEach(t => {
-    const pats = patronIng(t);
-    (pats.length && items.some(it => pats.every(p => p.test(it))) ? si : no).push(t);
+    if (lleva(t, items)) { si.push(t); return; }
+    const a = alternativas(t).find(a => lleva(a, sinCaldo));
+    if (a) { si.push(t); via.push(`${t}: ${a}`); } else no.push(t);
   });
-  return { si, no, total: items.length };
+  return { si, no, via, total: items.length };
 }
 
 function textoBusqueda(r) {
@@ -337,6 +378,7 @@ function renderIndice() {
     const e = enc.get(r.id); if (!e) return "";
     const n = filtro.ings.length;
     return `<span class="encaje"><b>${e.si.length === n ? (n === 1 ? "Lleva tu ingrediente" : `Lleva tus ${n} ingredientes`) : `Lleva ${e.si.length} de tus ${n}`}</b>${
+      e.via.length ? ` (${esc(e.via.join("; "))})` : ""}${
       e.no.length ? ` · no lleva ${esc(e.no.join(", "))}` : ""}</span><br>`;
   };
 
