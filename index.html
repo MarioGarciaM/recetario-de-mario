@@ -70,6 +70,21 @@ h3 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: v
 .flabel { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 @media (max-width: 480px) { .fgroup { grid-template-columns: 1fr; gap: 4px; } }
 .chip[aria-pressed="true"] { color: var(--sheet); background: var(--ink); border-color: var(--ink); }
+/* Buscar con lo que tengo: hasta 5 ingredientes como fichas */
+.tengo { display: flex; flex-direction: column; gap: 8px; }
+.tengo-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--sheet);
+  border: 1px solid var(--rule); border-radius: 2px; padding: 6px 8px; min-height: 46px; cursor: text; }
+.tengo-box:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tengo-box input { flex: 1 1 180px; min-width: 0; font: inherit; color: var(--ink); background: transparent; border: 0; padding: 4px; outline: none; }
+.ing-chip { font: inherit; font-size: 14px; color: var(--sheet); background: var(--ink); border: 1px solid var(--ink);
+  border-radius: 2px; padding: 4px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.ing-chip span { opacity: .7; }
+.ing-add { font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 1px solid var(--rule-strong);
+  border-radius: 2px; padding: 4px 10px; cursor: pointer; }
+.tengo-pie { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; color: var(--muted); }
+.tengo-pie button { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.encaje { color: var(--ink); }
+.encaje b { font-weight: 600; }
 
 .list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .list li { border-bottom: 1px solid var(--rule); }
@@ -242,7 +257,9 @@ footer.foot { font-size: 12px; color: var(--muted); border-top: 1px solid var(--
 <script>
 const app = document.getElementById("app");
 let recetas = [];
-let filtro = { q: "", cat: "", origen: "", prot: "", postre: false };
+let filtro = { q: "", cat: "", origen: "", prot: "", postre: false, ings: [] };
+const MAX_INGS = 5;
+let ingTexto = "";
 let filtrosAbiertos = false; // solo afecta al móvil: en pantallas anchas siempre se ven
 const PROTEINAS = [
   ["carne", "Carne"], ["pescado", "Pescado"], ["carne-pescado", "Carne y pescado"], ["vegetal", "Vegetal"]
@@ -252,6 +269,24 @@ let estado = "cargando"; // cargando | listo | sin-datos
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const norm = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+// Buscar con lo que tengo: cada ingrediente escrito se compara palabra a palabra con los de la receta,
+// tolerando plurales (huevo/huevos, limón/limones, tomate/tomates).
+const VACIAS = new Set(["de", "del", "la", "las", "el", "los", "y", "con", "en", "un", "una"]);
+const raiz = w => w.length > 4 && /[^aeiou]es$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
+function patronIng(t) {
+  const pals = norm(t).replace(/[^a-z0-9ñ ]/g, " ").split(/\s+/).filter(w => w && !VACIAS.has(w));
+  return pals.map(w => new RegExp(`(^|[^a-z0-9ñ])${raiz(w)}(s|es|e)?(?![a-z0-9ñ])`));
+}
+function encaje(r, ings) {
+  const items = (r.ingredientes || []).flatMap(s => s.items || []).map(norm);
+  const si = [], no = [];
+  ings.forEach(t => {
+    const pats = patronIng(t);
+    (pats.length && items.some(it => pats.every(p => p.test(it))) ? si : no).push(t);
+  });
+  return { si, no, total: items.length };
+}
 
 function textoBusqueda(r) {
   const ings = (r.ingredientes || []).flatMap(s => s.items || []);
@@ -281,25 +316,41 @@ function renderIndice() {
   const origenes = [...new Set(recetas.map(r => r.origen).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
   const nActivos = [filtro.cat, filtro.origen, filtro.prot].filter(Boolean).length;
   const q = norm(filtro.q);
-  const vis = recetas
+  let vis = recetas
     .filter(r => !filtro.cat || r.categoria === filtro.cat)
     .filter(r => !filtro.origen || r.origen === filtro.origen)
     .filter(r => !filtro.prot || r.proteina === filtro.prot)
     .filter(r => !filtro.postre || r.postre === true)
     .filter(r => !q || textoBusqueda(r).includes(q))
     .sort((a, b) => a.titulo.localeCompare(b.titulo, "es"));
+  const conIngs = filtro.ings.length > 0;
+  const enc = new Map();
+  if (conIngs) {
+    vis.forEach(r => enc.set(r.id, encaje(r, filtro.ings)));
+    // Primero las que usan más de tus ingredientes; a igualdad, las que piden menos ingredientes en total.
+    vis = vis.filter(r => enc.get(r.id).si.length > 0)
+      .sort((a, b) => enc.get(b.id).si.length - enc.get(a.id).si.length
+        || enc.get(a.id).total - enc.get(b.id).total
+        || a.titulo.localeCompare(b.titulo, "es"));
+  }
+  const lineaEncaje = r => {
+    const e = enc.get(r.id); if (!e) return "";
+    const n = filtro.ings.length;
+    return `<span class="encaje"><b>${e.si.length === n ? (n === 1 ? "Lleva tu ingrediente" : `Lleva tus ${n} ingredientes`) : `Lleva ${e.si.length} de tus ${n}`}</b>${
+      e.no.length ? ` · no lleva ${esc(e.no.join(", "))}` : ""}</span><br>`;
+  };
 
   let lista;
   if (estado === "cargando") lista = `<p class="empty">Cargando recetas…</p>`;
   else if (estado === "sin-datos") lista = `<p class="empty">El recetario no se puede cargar en esta vista. Ábrelo desde claude.ai con tu cuenta.</p>`;
   else if (!recetas.length) lista = `<p class="empty">Aún no hay recetas. Pide a Claude una receta en bloques y dile que la guarde aquí.</p>`;
-  else if (!vis.length) lista = `<p class="empty">Ninguna receta coincide con la búsqueda.</p>`;
+  else if (!vis.length) lista = `<p class="empty">${conIngs ? "Ninguna receta lleva esos ingredientes. Prueba a quitar alguno o a escribirlo de otra forma." : "Ninguna receta coincide con la búsqueda."}</p>`;
   else lista = `<ul class="list">${vis.map(r => `
       <li><a href="#${esc(r.id)}">
         <span class="thumb">${fotoUrl(r) ? `<img src="${esc(fotoUrl(r))}" alt="" loading="lazy">` : `<span aria-hidden="true">${esc((r.titulo || "?").charAt(0))}</span>`}</span>
         <span class="name">${esc(r.titulo)}</span>
         <span class="meta">${esc(r.tiempo || "")}${r.tiempo && r.raciones ? " · " : ""}${esc(r.raciones || "")}</span>
-        <span class="sub">${esc(etiquetasDe(r).join(" · "))}</span>
+        <span class="sub">${lineaEncaje(r)}${esc(etiquetasDe(r).join(" · "))}</span>
       </a></li>`).join("")}</ul>`;
 
   const qVal = document.getElementById("q")?.value ?? filtro.q;
@@ -311,6 +362,21 @@ function renderIndice() {
         <button class="chip ftoggle" id="ftoggle" aria-expanded="${filtrosAbiertos}" aria-controls="filtros">${
           "Filtros" + (nActivos ? ` (${nActivos})` : "")}<span aria-hidden="true">${filtrosAbiertos ? " ▴" : " ▾"}</span></button>
         <button class="chip" id="postre" aria-pressed="${filtro.postre}">Solo postres</button>
+      </div>
+      <div class="tengo">
+        <label class="flabel" for="ing">Con lo que tengo</label>
+        <div class="tengo-box" id="tengo-box">
+          ${filtro.ings.map((t, i) => `<button type="button" class="ing-chip" data-i="${i}" aria-label="Quitar ${esc(t)}">${esc(t)}<span aria-hidden="true">×</span></button>`).join("")}
+          ${filtro.ings.length < MAX_INGS ? `<input id="ing" type="text" enterkeyhint="done" autocomplete="off" value="${esc(ingTexto)}"
+            placeholder="${filtro.ings.length ? "Añade otro ingrediente" : "Escribe un ingrediente y pulsa Intro"}">
+            <button type="button" class="ing-add" id="ing-add">Añadir</button>` : ""}
+        </div>
+        <div class="tengo-pie">
+          <span>${filtro.ings.length >= MAX_INGS ? "Ya tienes 5. Quita uno para cambiarlo."
+            : filtro.ings.length ? `Puedes añadir ${MAX_INGS - filtro.ings.length} más. Primero salen las recetas que más aprovechan.`
+            : "De 1 a 5 ingredientes; te digo qué recetas los aprovechan mejor."}</span>
+          ${filtro.ings.length ? `<button type="button" id="ing-limpiar">Quitar todos</button>` : ""}
+        </div>
       </div>
       <div class="filters${filtrosAbiertos ? "" : " cerrados"}" id="filtros">
         ${grupo("Contenido", "prot", PROTEINAS)}
@@ -328,6 +394,36 @@ function renderIndice() {
   });
   app.querySelectorAll(".chip[data-k]").forEach(b => b.addEventListener("click", () => { filtro[b.dataset.k] = b.dataset.v; renderIndice(); }));
   document.getElementById("postre").addEventListener("click", () => { filtro.postre = !filtro.postre; renderIndice(); });
+  const ing = document.getElementById("ing");
+  const reenfocar = () => document.getElementById("ing")?.focus();
+  const anadir = texto => {
+    let cambio = false;
+    texto.split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).forEach(t => {
+      if (filtro.ings.length < MAX_INGS && !filtro.ings.some(x => norm(x) === norm(t))) { filtro.ings.push(t); cambio = true; }
+    });
+    return cambio;
+  };
+  if (ing) {
+    ing.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); if (anadir(ing.value)) { ingTexto = ""; renderIndice(); reenfocar(); } }
+      else if (e.key === "Backspace" && !ing.value && filtro.ings.length) { filtro.ings.pop(); renderIndice(); reenfocar(); }
+    });
+    ing.addEventListener("input", () => {
+      ingTexto = ing.value;
+      if (/[,;]/.test(ing.value)) {
+        const partes = ing.value.split(/[,;]/);
+        ingTexto = partes.pop();
+        anadir(partes.join(","));
+        renderIndice(); reenfocar();
+      }
+    });
+    document.getElementById("ing-add").addEventListener("click", () => { if (anadir(ing.value)) ingTexto = ""; renderIndice(); reenfocar(); });
+  }
+  document.getElementById("tengo-box").addEventListener("click", e => { if (e.target.id === "tengo-box") reenfocar(); });
+  app.querySelectorAll(".ing-chip").forEach(b => b.addEventListener("click", () => {
+    filtro.ings.splice(+b.dataset.i, 1); renderIndice(); reenfocar();
+  }));
+  document.getElementById("ing-limpiar")?.addEventListener("click", () => { filtro.ings = []; ingTexto = ""; renderIndice(); reenfocar(); });
   document.getElementById("ftoggle").addEventListener("click", () => { filtrosAbiertos = !filtrosAbiertos; renderIndice(); });
 }
 
